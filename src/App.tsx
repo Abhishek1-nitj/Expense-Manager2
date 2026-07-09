@@ -38,6 +38,8 @@ type Draft = {
   id: string | null
   mode: EditorMode
   type: TransactionType
+  createdAt: string
+  date: string
   accountId: string
   fromAccountId: string
   toAccountId: string
@@ -105,6 +107,8 @@ const emptyDraft: Draft = {
   id: null,
   mode: 'create',
   type: 'expense',
+  createdAt: new Date().toISOString(),
+  date: '',
   accountId: '',
   fromAccountId: '',
   toAccountId: '',
@@ -236,19 +240,24 @@ function formatPercentage(value: number) {
   return `${value.toFixed(2)}%`
 }
 
-function formatDateTime(iso: string) {
+function formatDateInputValue(iso: string) {
   const date = new Date(iso)
-  const dateText = new Intl.DateTimeFormat('en-GB', {
-    day: '2-digit',
-    month: '2-digit',
-    year: '2-digit',
-    weekday: 'short',
-  }).format(date)
-  const timeText = new Intl.DateTimeFormat('en-IN', {
-    hour: 'numeric',
-    minute: '2-digit',
-  }).format(date)
-  return { dateText, timeText }
+  const year = date.getFullYear()
+  const month = String(date.getMonth() + 1).padStart(2, '0')
+  const day = String(date.getDate()).padStart(2, '0')
+  return `${year}-${month}-${day}`
+}
+
+function combineDateWithSourceTime(dateValue: string, sourceIso: string) {
+  if (!dateValue) {
+    return sourceIso
+  }
+
+  const source = new Date(sourceIso)
+  const hours = String(source.getHours()).padStart(2, '0')
+  const minutes = String(source.getMinutes()).padStart(2, '0')
+  const seconds = String(source.getSeconds()).padStart(2, '0')
+  return new Date(`${dateValue}T${hours}:${minutes}:${seconds}`).toISOString()
 }
 
 function formatDaySummary(iso: string) {
@@ -707,6 +716,8 @@ function buildDraftFromTransaction(transaction: Transaction): Draft {
     id: transaction.id,
     mode: 'edit',
     type: transaction.type,
+    createdAt: transaction.createdAt,
+    date: formatDateInputValue(transaction.createdAt),
     accountId: transaction.type === 'transfer' ? '' : transaction.accountId ?? '',
     fromAccountId: transaction.type === 'transfer' ? transaction.fromAccountId ?? '' : '',
     toAccountId: transaction.type === 'transfer' ? transaction.toAccountId ?? '' : '',
@@ -1315,8 +1326,6 @@ function App() {
   const activeOpenReportMonths = openReportMonths[reportMode]
   const activeOpenCoverageMonths = openCoverageMonths
 
-  const currentMoment = formatDateTime(new Date().toISOString())
-
   const orderedComposerAccounts = useMemo(
     () => sortByPreferredNames(data.accounts, (account) => account.name, composerPreferredAccountOrder),
     [data.accounts],
@@ -1342,9 +1351,15 @@ function App() {
     [data.accounts, orderedComposerAccounts],
   )
 
-  const buildDraftForType = (type: TransactionType): Draft => ({
+  const buildDraftForType = (
+    type: TransactionType,
+    createdAt = new Date().toISOString(),
+    dateValue = formatDateInputValue(createdAt),
+  ): Draft => ({
     ...emptyDraft,
     type,
+    createdAt,
+    date: dateValue,
     accountId: type === 'transfer' ? '' : defaultAccountId,
     fromAccountId: type === 'transfer' ? defaultAccountId : '',
     toAccountId: '',
@@ -1442,18 +1457,18 @@ function App() {
     }
 
     const transactionId = isEditing && draft.id ? draft.id : crypto.randomUUID()
-    const transaction: Transaction = {
-      id: transactionId,
-      type: draft.type,
-      amount,
-      category: draft.category.trim() || (draft.type === 'transfer' ? 'Transfer' : 'Uncategorized'),
-      note: shouldMirrorNoteToCategory(draft.category) ? draft.category.trim() : draft.note.trim(),
-      description: draft.description.trim(),
-      createdAt: new Date().toISOString(),
-      accountId: draft.type === 'transfer' ? undefined : draft.accountId,
-      fromAccountId: draft.type === 'transfer' ? draft.fromAccountId : undefined,
-      toAccountId: draft.type === 'transfer' ? draft.toAccountId : undefined,
-    }
+      const transaction: Transaction = {
+        id: transactionId,
+        type: draft.type,
+        amount,
+        category: draft.category.trim() || (draft.type === 'transfer' ? 'Transfer' : 'Uncategorized'),
+        note: shouldMirrorNoteToCategory(draft.category) ? draft.category.trim() : draft.note.trim(),
+        description: draft.description.trim(),
+        createdAt: combineDateWithSourceTime(draft.date || formatDateInputValue(draft.createdAt), draft.createdAt),
+        accountId: draft.type === 'transfer' ? undefined : draft.accountId,
+        fromAccountId: draft.type === 'transfer' ? draft.fromAccountId : undefined,
+        toAccountId: draft.type === 'transfer' ? draft.toAccountId : undefined,
+      }
 
     try {
       const payload = toTransactionInsert(transaction)
@@ -2453,7 +2468,7 @@ function App() {
                     key={type}
                     className={draft.type === type ? `toggle-chip ${type}` : 'toggle-chip'}
                     onClick={() => {
-                      setDraft(buildDraftForType(type))
+                      setDraft((current) => buildDraftForType(type, current.createdAt, current.date))
                       setAccountTarget(type === 'transfer' ? 'from' : 'account')
                       setComposerPanel(null)
                       setNoteSuggestionsOpen(false)
@@ -2467,8 +2482,11 @@ function App() {
               <div className="fields-panel">
                 <div className="datetime-line">
                   <span>Date</span>
-                  <strong>{currentMoment.dateText}</strong>
-                  <strong>{currentMoment.timeText}</strong>
+                  <input
+                    type="date"
+                    value={draft.date}
+                    onChange={(event) => updateDraft('date', event.target.value)}
+                  />
                 </div>
 
                 {draft.type === 'transfer' ? (

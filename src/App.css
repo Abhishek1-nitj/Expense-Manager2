@@ -870,6 +870,18 @@
   color: #b3bbc9;
 }
 
+.datetime-line input {
+  flex: 1;
+  border: 0;
+  background: transparent;
+  color: #f4f7fb;
+  padding: 10px 0;
+  font: inherit;
+  min-width: 0;
+  cursor: pointer;
+  appearance: auto;
+}
+
 .compact-field input,
 .line-picker {
   flex: 1;
@@ -882,6 +894,7 @@
 }
 
 .compact-field input:focus,
+.datetime-line input:focus,
 .search-input-wrap input:focus,
 .editor-field input:focus {
   outline: none;
