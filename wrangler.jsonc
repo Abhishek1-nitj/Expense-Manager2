@@ -1,0 +1,14 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "expense-manager2-api",
+  "main": "worker/index.ts",
+  "compatibility_date": "2026-07-28",
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "expense-manager2",
+      "database_id": "23836278-3ac6-4ea7-ac61-422ee027d83f",
+      "migrations_dir": "migrations"
+    }
+  ]
+}

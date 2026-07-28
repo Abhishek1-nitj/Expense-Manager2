@@ -1,6 +1,6 @@
 import { Fragment, useEffect, useMemo, useRef, useState } from 'react'
 import './App.css'
-import { isSupabaseConfigured, supabase } from './lib/supabase'
+import { dataApi, type AccountRow, type CategoryRow, type TransactionRow } from './lib/dataApi'
 
 type TransactionType = 'income' | 'expense' | 'transfer'
 type View = 'transactions' | 'accounts' | 'reports'
@@ -71,30 +71,6 @@ type StoredData = {
   accounts: Account[]
   categories: Category[]
   transactions: Transaction[]
-}
-
-type AccountRow = {
-  id: string
-  name: string
-  opening_balance: number | string
-}
-
-type CategoryRow = {
-  id: string
-  name: string
-}
-
-type TransactionRow = {
-  id: string
-  type: TransactionType
-  amount: number | string
-  category: string
-  note: string | null
-  description: string | null
-  created_at: string
-  account_id: string | null
-  from_account_id: string | null
-  to_account_id: string | null
 }
 
 const emptyData: StoredData = {
@@ -729,47 +705,12 @@ function buildDraftFromTransaction(transaction: Transaction): Draft {
 }
 
 async function fetchRemoteData() {
-  const [accountsResult, categoriesResult] = await Promise.all([
-    supabase.from('accounts').select('id, name, opening_balance').order('name'),
-    supabase.from('categories').select('id, name').order('name'),
-  ])
-
-  if (accountsResult.error) {
-    throw accountsResult.error
-  }
-  if (categoriesResult.error) {
-    throw categoriesResult.error
-  }
-  const accounts = (accountsResult.data as AccountRow[]).map(fromAccountRow)
-  const categories = (categoriesResult.data as CategoryRow[]).map(fromCategoryRow)
-  const transactions: Transaction[] = []
-  const pageSize = 1000
-  let from = 0
-
-  while (true) {
-    const { data: batch, error } = await supabase
-      .from('transactions')
-      .select('id, type, amount, category, note, description, created_at, account_id, from_account_id, to_account_id')
-      .range(from, from + pageSize - 1)
-
-    if (error) {
-      throw error
-    }
-
-    const rows = (batch as TransactionRow[]) ?? []
-    transactions.push(...rows.map(fromTransactionRow))
-
-    if (rows.length < pageSize) {
-      break
-    }
-
-    from += pageSize
-  }
+  const rows = await dataApi.fetchData()
 
   return {
-    accounts,
-    categories,
-    transactions,
+    accounts: rows.accounts.map(fromAccountRow),
+    categories: rows.categories.map(fromCategoryRow),
+    transactions: rows.transactions.map(fromTransactionRow),
   }
 }
 
@@ -809,19 +750,12 @@ function App() {
 
   useEffect(() => {
     const loadData = async () => {
-      if (!isSupabaseConfigured) {
-        setData(emptyData)
-        setSyncError('Supabase is not configured.')
-        setIsLoading(false)
-        return
-      }
-
       try {
         const remoteData = await fetchRemoteData()
         setData(remoteData)
         setSyncError('')
       } catch (error) {
-        const message = error instanceof Error ? error.message : 'Unable to load data from Supabase.'
+        const message = error instanceof Error ? error.message : `Unable to load data from ${dataApi.source}.`
         setData(emptyData)
         setSyncError(message)
       } finally {
@@ -1009,11 +943,7 @@ function App() {
     }
 
     try {
-      const { error } = await supabase.from('transactions').delete().in('id', uniqueIds)
-
-      if (error) {
-        throw error
-      }
+      await dataApi.deleteTransactions(uniqueIds)
 
       setData((current) => ({
         ...current,
@@ -1474,35 +1404,18 @@ function App() {
       const payload = toTransactionInsert(transaction)
 
       if (isEditing) {
-        const { data: updatedRow, error } = await supabase
-          .from('transactions')
-          .update(payload)
-          .eq('id', transactionId)
-          .select('id, type, amount, category, note, description, created_at, account_id, from_account_id, to_account_id')
-          .single()
-
-        if (error) {
-          throw error
-        }
+        const updatedRow = await dataApi.saveTransaction(payload)
 
         setData((current) => ({
           ...current,
-          transactions: current.transactions.map((item) => (item.id === transactionId ? fromTransactionRow(updatedRow as TransactionRow) : item)),
+          transactions: current.transactions.map((item) => (item.id === transactionId ? fromTransactionRow(updatedRow) : item)),
         }))
       } else {
-        const { data: insertedRow, error } = await supabase
-          .from('transactions')
-          .insert(payload)
-          .select('id, type, amount, category, note, description, created_at, account_id, from_account_id, to_account_id')
-          .single()
-
-        if (error) {
-          throw error
-        }
+        const insertedRow = await dataApi.saveTransaction(payload)
 
         setData((current) => ({
           ...current,
-          transactions: [fromTransactionRow(insertedRow as TransactionRow), ...current.transactions],
+          transactions: [fromTransactionRow(insertedRow), ...current.transactions],
         }))
       }
 
@@ -1547,41 +1460,25 @@ function App() {
 
     try {
       if (accountDraft.mode === 'edit' && accountDraft.id) {
-        const { data: updatedRow, error } = await supabase
-          .from('accounts')
-          .update({
-            name,
-            opening_balance: openingBalance,
-          })
-          .eq('id', accountDraft.id)
-          .select('id, name, opening_balance')
-          .single()
+        const updatedRow = await dataApi.saveAccount({
+          id: accountDraft.id,
+          name,
+          opening_balance: openingBalance,
+        })
 
-        if (error) {
-          throw error
-        }
-
-        const updatedAccount = fromAccountRow(updatedRow as AccountRow)
+        const updatedAccount = fromAccountRow(updatedRow)
         setData((current) => ({
           ...current,
           accounts: current.accounts.map((account) => (account.id === updatedAccount.id ? updatedAccount : account)),
         }))
       } else {
-        const { data: insertedRow, error } = await supabase
-          .from('accounts')
-          .insert({
-            id: crypto.randomUUID(),
-            name,
-            opening_balance: openingBalance,
-          })
-          .select('id, name, opening_balance')
-          .single()
+        const insertedRow = await dataApi.saveAccount({
+          id: crypto.randomUUID(),
+          name,
+          opening_balance: openingBalance,
+        })
 
-        if (error) {
-          throw error
-        }
-
-        const insertedAccount = fromAccountRow(insertedRow as AccountRow)
+        const insertedAccount = fromAccountRow(insertedRow)
         setData((current) => ({
           ...current,
           accounts: [...current.accounts, insertedAccount],
@@ -1601,19 +1498,7 @@ function App() {
     }
 
     try {
-      const { error: transactionError } = await supabase
-        .from('transactions')
-        .delete()
-        .or(`account_id.eq.${accountDraft.id},from_account_id.eq.${accountDraft.id},to_account_id.eq.${accountDraft.id}`)
-
-      if (transactionError) {
-        throw transactionError
-      }
-
-      const { error: accountError } = await supabase.from('accounts').delete().eq('id', accountDraft.id)
-      if (accountError) {
-        throw accountError
-      }
+      await dataApi.deleteAccount(accountDraft.id)
 
       setData((current) => ({
         ...current,
@@ -1647,28 +1532,12 @@ function App() {
         const previousName = data.categories.find((category) => category.id === categoryDraft.id)?.name ?? ''
 
         if (previousName && previousName !== name) {
-          const { error: transactionError } = await supabase
-            .from('transactions')
-            .update({ category: name })
-            .eq('category', previousName)
-
-          if (transactionError) {
-            throw transactionError
-          }
+          await dataApi.saveCategory({ id: categoryDraft.id, name, previousName })
+        } else {
+          await dataApi.saveCategory({ id: categoryDraft.id, name })
         }
 
-        const { data: updatedRow, error } = await supabase
-          .from('categories')
-          .update({ name })
-          .eq('id', categoryDraft.id)
-          .select('id, name')
-          .single()
-
-        if (error) {
-          throw error
-        }
-
-        const updatedCategory = fromCategoryRow(updatedRow as CategoryRow)
+        const updatedCategory = { id: categoryDraft.id, name }
         setData((current) => ({
           ...current,
           categories: current.categories.map((category) => (category.id === updatedCategory.id ? updatedCategory : category)),
@@ -1677,20 +1546,12 @@ function App() {
           ),
         }))
       } else {
-        const { data: insertedRow, error } = await supabase
-          .from('categories')
-          .insert({
-            id: crypto.randomUUID(),
-            name,
-          })
-          .select('id, name')
-          .single()
+        const insertedRow = await dataApi.saveCategory({
+          id: crypto.randomUUID(),
+          name,
+        })
 
-        if (error) {
-          throw error
-        }
-
-        const insertedCategory = fromCategoryRow(insertedRow as CategoryRow)
+        const insertedCategory = fromCategoryRow(insertedRow)
         setData((current) => ({
           ...current,
           categories: [...current.categories, insertedCategory],
@@ -1706,19 +1567,7 @@ function App() {
 
   const deleteCategory = async (category: Category) => {
     try {
-      const { error: transactionError } = await supabase
-        .from('transactions')
-        .update({ category: 'Uncategorized' })
-        .eq('category', category.name)
-
-      if (transactionError) {
-        throw transactionError
-      }
-
-      const { error: categoryError } = await supabase.from('categories').delete().eq('id', category.id)
-      if (categoryError) {
-        throw categoryError
-      }
+      await dataApi.deleteCategory({ id: category.id, name: category.name })
 
       setData((current) => ({
         ...current,
